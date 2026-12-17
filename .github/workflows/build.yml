@@ -1,0 +1,119 @@
+name: Build Strawberry PS4 Android kernel
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build tools
+        run: |
+          set -euxo pipefail
+          df -h
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+          echo 'deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main' | sudo tee /etc/apt/sources.list.d/llvm-23.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-23 lld-23 llvm-23 gcc make bc bison flex libelf-dev libssl-dev dwarves zstd xz-utils cpio pkg-config
+          clang-23 --version
+      - name: Fetch verified source and original public kernel
+        run: |
+          set -euxo pipefail
+          git clone --depth 1 --single-branch --branch v7.3.4 https://gitlab.com/rmuxnet/linux.git kernel
+          test "$(git -C kernel rev-parse HEAD)" = c45a81c3e504e7653e32fc5b021bd093a31efa18
+          curl --retry 3 -fL 'https://gitlab.com/api/v4/projects/85861736/packages/generic/strawberry/7.3.4/bzImage-7.3.4-General' -o original-bzImage
+          echo 'b07a1db5a414822b5395a1e7b4e8421772c03c2ad79facd4b4911e61adbfd389  original-bzImage' | sha256sum -c -
+      - name: Recover original configuration and embedded firmware
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib, struct, gzip, zlib, re
+          data = pathlib.Path('original-bzImage').read_bytes()
+          off = (data[0x1f1] + 1) * 512 + struct.unpack_from('<I', data, 0x248)[0]
+          size = struct.unpack_from('<I', data, 0x24c)[0]
+          elf = zlib.decompress(data[off:off+size], 31)
+          a = elf.index(b'IKCFG_ST') + 8
+          b = elf.index(b'IKCFG_ED', a)
+          config = gzip.decompress(elf[a:b]).decode()
+          pathlib.Path('kernel/.config').write_text(config)
+          h = struct.unpack_from('<16sHHIQQQIHHHHHH', elf)
+          segments = []
+          for i in range(h[10]):
+              t, fl, o, v, pa, fs, ms, al = struct.unpack_from('<IIQQQQQQ', elf, h[5]+i*h[9])
+              if t == 1:
+                  segments.append((o, v, fs))
+          def va(offset):
+              return next((v+offset-o for o,v,n in segments if o<=offset<o+n), None)
+          def file_offset(addr, length):
+              return next((o+addr-v for o,v,n in segments if v<=addr and addr+length<=v+n), None)
+          names = re.search(r'^CONFIG_EXTRA_FIRMWARE="([^"]*)"', config, re.M)[1].split()
+          records = []
+          for name in names:
+              candidates = []
+              pattern = name.encode() + bytes([0])
+              start = 0
+              while True:
+                  found = elf.find(pattern, start)
+                  if found < 0: break
+                  start = found+1
+                  addr = va(found)
+                  if addr is None: continue
+                  pointer = struct.pack('<Q', addr)
+                  pos = 0
+                  while True:
+                      idx = elf.find(pointer, pos)
+                      if idx < 0: break
+                      pos = idx+1
+                      if idx%8 or idx+24>len(elf): continue
+                      ptr, length = struct.unpack_from('<QQ', elf, idx+8)
+                      if not 0<length<64*1024*1024: continue
+                      start_data = file_offset(ptr, length)
+                      if start_data is not None: candidates.append((idx,start_data,length))
+              assert len(candidates)==1, (name,candidates)
+              idx,start_data,length = candidates[0]
+              records.append(idx)
+              path = pathlib.Path('kernel/embedded-fw') / name
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_bytes(elf[start_data:start_data+length])
+              print(name, length)
+          assert len(records)==36 and all(y-x==24 for x,y in zip(records,records[1:]))
+          PY
+      - name: Enable Android features
+        working-directory: kernel
+        run: |
+          set -euxo pipefail
+          scripts/config --set-str LOCALVERSION '-Strawberry-AndroidTV-test1' --disable LOCALVERSION_AUTO
+          scripts/config --set-str EXTRA_FIRMWARE_DIR "$PWD/embedded-fw"
+          scripts/config --disable LTO_CLANG_FULL --enable LTO_CLANG_THIN
+          scripts/config --enable SECURITY --enable SECURITYFS --enable SECURITY_NETWORK --enable SECURITY_SELINUX --enable SECURITY_SELINUX_BOOTPARAM --enable SECURITY_SELINUX_DEVELOP --set-str LSM selinux
+          scripts/config --enable SQUASHFS --enable SQUASHFS_ZLIB --enable SQUASHFS_XZ --enable SQUASHFS_ZSTD
+          scripts/config --enable QUOTA --enable QFMT_V2 --enable FS_ENCRYPTION --enable FS_VERITY --enable DM_VERITY
+          scripts/config --enable ANDROID_BINDER_IPC --enable ANDROID_BINDERFS --set-str ANDROID_BINDER_DEVICES 'binder,hwbinder,vndbinder'
+          make LLVM=-23 olddefconfig
+          for option in SECURITY_SELINUX SQUASHFS SQUASHFS_XZ SQUASHFS_ZSTD QUOTA QFMT_V2 FS_ENCRYPTION FS_VERITY DM_VERITY ANDROID_BINDER_IPC ANDROID_BINDERFS LTO_CLANG_THIN UFS_FS OVERLAY_FS DRM_AMDGPU; do
+            grep -x "CONFIG_${option}=y" .config
+          done
+          mkdir -p ../out
+          cp .config ../out/kernel.config
+      - name: Compile kernel
+        working-directory: kernel
+        run: |
+          set -euo pipefail
+          make LLVM=-23 -j"$(nproc)" bzImage 2>&1 | tee ../out/build.log
+          cp arch/x86/boot/bzImage ../out/bzImage
+          make LLVM=-23 -s kernelrelease > ../out/kernelrelease.txt
+          cd ../out
+          sha256sum bzImage > SHA256SUMS
+          df -h
+      - name: Save result and diagnostic log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: strawberry-android-test
+          path: out/
+          if-no-files-found: warn
+          retention-days: 7
