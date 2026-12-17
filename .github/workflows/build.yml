@@ -80,7 +80,10 @@ jobs:
               path.parent.mkdir(parents=True, exist_ok=True)
               path.write_bytes(elf[start_data:start_data+length])
               print(name, length)
-          assert len(records)==36 and all(y-x==24 for x,y in zip(records,records[1:]))
+          records.sort()
+          assert len(records)==len(names)==len(set(records)), (len(records), len(names))
+          assert all(y-x==24 for x,y in zip(records,records[1:])), records
+          print(f"Verified {len(records)} embedded firmware entries")
           PY
       - name: Enable Android features
         working-directory: kernel
