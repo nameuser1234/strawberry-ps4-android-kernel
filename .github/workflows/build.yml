@@ -116,7 +116,7 @@ jobs:
           test "$(git hash-object include/linux/netfilter/xt_quota2.h)" = a3918718cbf8d6c306ba5bb0781de716a6af4907
           curl --retry 3 -fsSL 'https://raw.githubusercontent.com/odiecay/android-tv-ps4/2a7d5b61de89d381ef0e54699a6a5668fba68706/patches/quota2-namespace-port.patch' -o ../quota2-namespace-port.patch
           patch --batch --forward --fuzz=0 -d ../android-modules -p1 < ../quota2-namespace-port.patch
-          sed -i '/#include <linux/list.h>/a #include <linux/slab.h>' ../android-modules/xt_quota2.c
+          sed -i '/^#include .*list[.]h>/a #include <linux/slab.h>' ../android-modules/xt_quota2.c
           cat > ../android-modules/android_usb_class.c <<'EOF'
           // SPDX-License-Identifier: GPL-2.0
           // Provide the empty Android USB class on consoles without USB gadget mode.
