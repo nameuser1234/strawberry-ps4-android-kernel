@@ -89,7 +89,7 @@ jobs:
         working-directory: kernel
         run: |
           set -euxo pipefail
-          scripts/config --set-str LOCALVERSION '-Strawberry-AndroidTV-test3' --disable LOCALVERSION_AUTO
+          scripts/config --set-str LOCALVERSION '-Strawberry-AndroidTV-test4' --disable LOCALVERSION_AUTO
           scripts/config --set-str EXTRA_FIRMWARE_DIR "$PWD/embedded-fw"
           scripts/config --disable LTO_CLANG_FULL --enable LTO_CLANG_THIN
           scripts/config --enable SECURITY --enable SECURITYFS --enable SECURITY_NETWORK --enable SECURITY_SELINUX --enable SECURITY_SELINUX_BOOTPARAM --enable SECURITY_SELINUX_DEVELOP --set-str LSM selinux
@@ -97,7 +97,13 @@ jobs:
           scripts/config --enable QUOTA --enable QFMT_V2 --enable FS_ENCRYPTION --enable FS_VERITY --enable DM_VERITY
           scripts/config --enable ANDROID_BINDER_IPC --enable ANDROID_BINDERFS --set-str ANDROID_BINDER_DEVICES 'binder,hwbinder,vndbinder'
           scripts/config --disable MT76X8 --enable MACVLAN --enable DUMMY --enable PSI --enable USERFAULTFD
+          scripts/config --enable CPUSETS --enable CPUSETS_V1 --enable PROC_PID_CPUSET --enable MEMCG --enable MEMCG_V1 --enable RT_GROUP_SCHED
+          scripts/config --enable FTRACE --enable BPF_EVENTS --enable BPF_STREAM_PARSER --enable NET_CLS_ACT --enable NET_ACT_BPF --enable NET_CLS_BASIC --enable NET_CLS_FLOW --enable NET_CLS_MATCHALL --enable NET_ACT_POLICE --enable NET_ACT_GACT --enable NET_ACT_MIRRED --enable CGROUP_NET_PRIO
           make LLVM=-23 olddefconfig
+          for option in CPUSETS CPUSETS_V1 PROC_PID_CPUSET MEMCG MEMCG_V1 BPF_SYSCALL BPF_JIT CGROUP_BPF; do
+            grep -x "CONFIG_${option}=y" .config
+          done
+          grep -E "^CONFIG_(RT_GROUP_SCHED|FTRACE|BPF_EVENTS|BPF_STREAM_PARSER|NET_ACT_BPF|CGROUP_NET_PRIO)=" .config || true
           grep -x "CONFIG_MACVLAN=y" .config
           grep -x "CONFIG_DUMMY=y" .config
           grep -x "CONFIG_PSI=y" .config
@@ -161,7 +167,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: strawberry-android-test3
+          name: strawberry-android-test4
           path: out/
           if-no-files-found: warn
           retention-days: 7
