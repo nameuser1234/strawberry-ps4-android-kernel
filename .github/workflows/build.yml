@@ -89,16 +89,19 @@ jobs:
         working-directory: kernel
         run: |
           set -euxo pipefail
-          scripts/config --set-str LOCALVERSION '-Strawberry-AndroidTV-test2' --disable LOCALVERSION_AUTO
+          scripts/config --set-str LOCALVERSION '-Strawberry-AndroidTV-test3' --disable LOCALVERSION_AUTO
           scripts/config --set-str EXTRA_FIRMWARE_DIR "$PWD/embedded-fw"
           scripts/config --disable LTO_CLANG_FULL --enable LTO_CLANG_THIN
           scripts/config --enable SECURITY --enable SECURITYFS --enable SECURITY_NETWORK --enable SECURITY_SELINUX --enable SECURITY_SELINUX_BOOTPARAM --enable SECURITY_SELINUX_DEVELOP --set-str LSM selinux
           scripts/config --enable SQUASHFS --enable SQUASHFS_ZLIB --enable SQUASHFS_XZ --enable SQUASHFS_ZSTD
           scripts/config --enable QUOTA --enable QFMT_V2 --enable FS_ENCRYPTION --enable FS_VERITY --enable DM_VERITY
           scripts/config --enable ANDROID_BINDER_IPC --enable ANDROID_BINDERFS --set-str ANDROID_BINDER_DEVICES 'binder,hwbinder,vndbinder'
-          scripts/config --disable MT76X8 --enable MACVLAN
+          scripts/config --disable MT76X8 --enable MACVLAN --enable DUMMY --enable PSI --enable USERFAULTFD
           make LLVM=-23 olddefconfig
           grep -x "CONFIG_MACVLAN=y" .config
+          grep -x "CONFIG_DUMMY=y" .config
+          grep -x "CONFIG_PSI=y" .config
+          grep -x "CONFIG_USERFAULTFD=y" .config
           if grep -x "CONFIG_MT76X8=y" .config; then exit 1; fi
           for option in SECURITY_SELINUX SQUASHFS SQUASHFS_XZ SQUASHFS_ZSTD QUOTA QFMT_V2 FS_ENCRYPTION FS_VERITY DM_VERITY ANDROID_BINDER_IPC ANDROID_BINDERFS LTO_CLANG_THIN UFS_FS OVERLAY_FS DRM_AMDGPU; do
             grep -x "CONFIG_${option}=y" .config
@@ -158,7 +161,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: strawberry-android-test2
+          name: strawberry-android-test3
           path: out/
           if-no-files-found: warn
           retention-days: 7
