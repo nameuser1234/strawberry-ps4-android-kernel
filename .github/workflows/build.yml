@@ -89,34 +89,76 @@ jobs:
         working-directory: kernel
         run: |
           set -euxo pipefail
-          scripts/config --set-str LOCALVERSION '-Strawberry-AndroidTV-test1' --disable LOCALVERSION_AUTO
+          scripts/config --set-str LOCALVERSION '-Strawberry-AndroidTV-test2' --disable LOCALVERSION_AUTO
           scripts/config --set-str EXTRA_FIRMWARE_DIR "$PWD/embedded-fw"
           scripts/config --disable LTO_CLANG_FULL --enable LTO_CLANG_THIN
           scripts/config --enable SECURITY --enable SECURITYFS --enable SECURITY_NETWORK --enable SECURITY_SELINUX --enable SECURITY_SELINUX_BOOTPARAM --enable SECURITY_SELINUX_DEVELOP --set-str LSM selinux
           scripts/config --enable SQUASHFS --enable SQUASHFS_ZLIB --enable SQUASHFS_XZ --enable SQUASHFS_ZSTD
           scripts/config --enable QUOTA --enable QFMT_V2 --enable FS_ENCRYPTION --enable FS_VERITY --enable DM_VERITY
           scripts/config --enable ANDROID_BINDER_IPC --enable ANDROID_BINDERFS --set-str ANDROID_BINDER_DEVICES 'binder,hwbinder,vndbinder'
+          scripts/config --disable MT76X8 --enable MACVLAN
           make LLVM=-23 olddefconfig
+          grep -x "CONFIG_MACVLAN=y" .config
+          if grep -x "CONFIG_MT76X8=y" .config; then exit 1; fi
           for option in SECURITY_SELINUX SQUASHFS SQUASHFS_XZ SQUASHFS_ZSTD QUOTA QFMT_V2 FS_ENCRYPTION FS_VERITY DM_VERITY ANDROID_BINDER_IPC ANDROID_BINDERFS LTO_CLANG_THIN UFS_FS OVERLAY_FS DRM_AMDGPU; do
             grep -x "CONFIG_${option}=y" .config
           done
           mkdir -p ../out
           cp .config ../out/kernel.config
+      - name: Prepare Android modules from published sources
+        working-directory: kernel
+        run: |
+          set -euxo pipefail
+          mkdir -p ../android-modules
+          curl --retry 3 -fsSL 'https://android.googlesource.com/kernel/common/+/refs/heads/android13-5.15/net/netfilter/xt_quota2.c?format=TEXT' | base64 -d > ../android-modules/xt_quota2.c
+          test "$(git hash-object ../android-modules/xt_quota2.c)" = 18958d7eda27a1bc326d3d725b82e1e5397ffc1d
+          curl --retry 3 -fsSL 'https://android.googlesource.com/kernel/common/+/72bce1881ac27acb799853c76ff144c61922f8f0/include/linux/netfilter/xt_quota2.h?format=TEXT' | base64 -d > include/linux/netfilter/xt_quota2.h
+          test "$(git hash-object include/linux/netfilter/xt_quota2.h)" = a3918718cbf8d6c306ba5bb0781de716a6af4907
+          curl --retry 3 -fsSL 'https://raw.githubusercontent.com/odiecay/android-tv-ps4/2a7d5b61de89d381ef0e54699a6a5668fba68706/patches/quota2-namespace-port.patch' -o ../quota2-namespace-port.patch
+          patch --batch --forward --fuzz=0 -d ../android-modules -p1 < ../quota2-namespace-port.patch
+          sed -i '/#include <linux/list.h>/a #include <linux/slab.h>' ../android-modules/xt_quota2.c
+          cat > ../android-modules/android_usb_class.c <<'EOF'
+          // SPDX-License-Identifier: GPL-2.0
+          // Provide the empty Android USB class on consoles without USB gadget mode.
+          #include <linux/module.h>
+          #include <linux/device/class.h>
+          #include <linux/err.h>
+          static struct class *android_usb;
+          static int __init android_usb_init(void)
+          {
+              android_usb = class_create("android_usb");
+              return PTR_ERR_OR_ZERO(android_usb);
+          }
+          static void __exit android_usb_exit(void)
+          {
+              class_destroy(android_usb);
+          }
+          module_init(android_usb_init);
+          module_exit(android_usb_exit);
+          MODULE_LICENSE("GPL");
+          EOF
+          cat > ../android-modules/Makefile <<'EOF'
+          obj-m += xt_quota2.o
+          obj-m += android_usb_class.o
+          CFLAGS_xt_quota2.o += -DCONFIG_NETFILTER_XT_MATCH_QUOTA2_LOG
+          EOF
       - name: Compile kernel
         working-directory: kernel
         run: |
           set -euo pipefail
-          make LLVM=-23 -j"$(nproc)" bzImage 2>&1 | tee ../out/build.log
+          make LLVM=-23 -j"$(nproc)" bzImage modules 2>&1 | tee ../out/build.log
           cp arch/x86/boot/bzImage ../out/bzImage
           make LLVM=-23 -s kernelrelease > ../out/kernelrelease.txt
+          make LLVM=-23 -j"$(nproc)" M="$PWD/../android-modules" modules 2>&1 | tee ../out/modules-build.log
+          cp ../android-modules/xt_quota2.ko ../android-modules/android_usb_class.ko ../out/
           cd ../out
-          sha256sum bzImage > SHA256SUMS
+          sha256sum bzImage xt_quota2.ko android_usb_class.ko > SHA256SUMS
           df -h
       - name: Save result and diagnostic log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: strawberry-android-test
+          name: strawberry-android-test2
           path: out/
           if-no-files-found: warn
           retention-days: 7
